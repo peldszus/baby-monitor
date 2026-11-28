@@ -99,7 +99,7 @@ function setAudioEnabled(value: boolean | null): void {
 }
 
 function setScreenDarkValue(value: boolean | null): void {
-  if (typeof value === 'boolean') setScreenDark(value)
+  if (typeof value === 'boolean') void setScreenDark(value)
 }
 
 function setFps(value: unknown): void {
