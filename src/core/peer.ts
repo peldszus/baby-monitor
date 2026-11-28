@@ -1,5 +1,11 @@
 import { encodeControlMessage, type ControlMessage } from './control'
-import { summarizeMediaStats, type MediaStatus, type StatsSnapshot } from './media-stats'
+import {
+  summarizeInboundStats,
+  summarizeMediaStats,
+  type InboundSnapshot,
+  type MediaStatus,
+  type StatsSnapshot,
+} from './media-stats'
 import type { VideoSettings } from './media-settings'
 import { PerfectNegotiator, waitForIceGathering, type NegotiationDescription } from './negotiation'
 
@@ -133,6 +139,10 @@ export class PeerSession {
       // Older browsers may reject individual parameters. The track constraints
       // still apply the frame rate, and status reports what actually took effect.
     }
+  }
+
+  async getInboundStats(): Promise<InboundSnapshot> {
+    return summarizeInboundStats(await this.connection.getStats())
   }
 
   async getMediaStats(context: {

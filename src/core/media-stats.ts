@@ -89,3 +89,55 @@ export function summarizeMediaStats(
         : {},
   }
 }
+
+export interface InboundSnapshot {
+  at: number
+  audioBytes: number
+  audioPackets: number
+  videoBytes: number
+  videoFrames: number
+}
+
+interface InboundStat extends RTCStats {
+  kind?: string
+  mediaType?: string
+  bytesReceived?: number
+  packetsReceived?: number
+  framesDecoded?: number
+}
+
+function counter(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/**
+ * Summarises the parent's receive counters. Audio and video are reported
+ * separately so a lost stream can be identified without trusting the child's
+ * status messages.
+ */
+export function summarizeInboundStats(report: RTCStatsReport): InboundSnapshot {
+  let at = 0
+  let audioBytes = 0
+  let audioPackets = 0
+  let videoBytes = 0
+  let videoFrames = 0
+
+  report.forEach((stat) => {
+    const candidate = stat as InboundStat
+    if (candidate.type !== 'inbound-rtp') return
+    const kind = candidate.kind ?? candidate.mediaType
+    if (kind !== 'audio' && kind !== 'video') return
+    if (typeof candidate.timestamp === 'number' && Number.isFinite(candidate.timestamp)) {
+      at = Math.max(at, candidate.timestamp)
+    }
+    if (kind === 'audio') {
+      audioBytes += counter(candidate.bytesReceived)
+      audioPackets += counter(candidate.packetsReceived)
+    } else {
+      videoBytes += counter(candidate.bytesReceived)
+      videoFrames += counter(candidate.framesDecoded)
+    }
+  })
+
+  return { at, audioBytes, audioPackets, videoBytes, videoFrames }
+}

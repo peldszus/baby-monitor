@@ -43,6 +43,7 @@ describe('child media constraints', () => {
 
 class FakeTrack {
   readyState = 'live'
+  onended: (() => void) | null = null
   stop = vi.fn(() => {
     this.readyState = 'ended'
   })
@@ -55,6 +56,11 @@ class FakeTrack {
 
   getSettings(): MediaTrackSettings {
     return { deviceId: this.deviceId, width: 1280, height: 720 }
+  }
+
+  end(): void {
+    this.readyState = 'ended'
+    this.onended?.()
   }
 }
 
@@ -140,5 +146,94 @@ describe('child camera switching', () => {
     expect(first.stop).toHaveBeenCalled()
     expect((next as unknown as FakeTrack).deviceId).toBe('main')
     expect(controller.videoTrack).toBe(next)
+  })
+})
+
+describe('child media recovery', () => {
+  const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+  const getUserMedia = vi.fn()
+
+  beforeEach(() => {
+    vi.stubGlobal('MediaStream', FakeMediaStream)
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    })
+    getUserMedia.mockReset()
+    getUserMedia.mockImplementation(
+      async (): Promise<MediaStream> =>
+        new FakeMediaStream([
+          new FakeTrack('camera', 'video'),
+          new FakeTrack('mic', 'audio'),
+        ]) as unknown as MediaStream
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    if (originalMediaDevices) {
+      Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices)
+    } else {
+      Reflect.deleteProperty(navigator, 'mediaDevices')
+    }
+  })
+
+  it('restarts video with a fresh camera track', async () => {
+    const controller = new ChildMediaController()
+    await controller.start()
+    const first = controller.videoTrack as unknown as FakeTrack
+    getUserMedia.mockResolvedValueOnce(
+      new FakeMediaStream([new FakeTrack('camera-2', 'video')]) as unknown as MediaStream
+    )
+
+    const next = await controller.restartVideo()
+
+    expect(first.stop).toHaveBeenCalled()
+    expect((next as unknown as FakeTrack).deviceId).toBe('camera-2')
+    expect(controller.settings.video.enabled).toBe(true)
+    expect(controller.stream.getVideoTracks()[0]).toBe(next)
+  })
+
+  it('marks video off when a restart cannot capture', async () => {
+    const controller = new ChildMediaController()
+    await controller.start()
+    getUserMedia.mockRejectedValueOnce(new Error('camera gone'))
+
+    await expect(controller.restartVideo()).rejects.toThrow('camera gone')
+    expect(controller.settings.video.enabled).toBe(false)
+    expect(controller.stream.getVideoTracks()).toHaveLength(0)
+  })
+
+  it('restarts audio with a fresh microphone track', async () => {
+    const controller = new ChildMediaController()
+    await controller.start()
+    const first = controller.audioTrack as unknown as FakeTrack
+    getUserMedia.mockResolvedValueOnce(
+      new FakeMediaStream([new FakeTrack('mic-2', 'audio')]) as unknown as MediaStream
+    )
+
+    const next = await controller.restartAudio()
+
+    expect(first.stop).toHaveBeenCalled()
+    expect((next as unknown as FakeTrack).deviceId).toBe('mic-2')
+    expect(controller.settings.audio.enabled).toBe(true)
+  })
+
+  it('reports device-side track endings and removes the stream', async () => {
+    const ended: string[] = []
+    const controller = new ChildMediaController({}, { onTrackEnded: (kind) => ended.push(kind) })
+    await controller.start()
+    const video = controller.videoTrack as unknown as FakeTrack
+    const audio = controller.audioTrack as unknown as FakeTrack
+
+    video.end()
+    expect(ended).toEqual(['video'])
+    expect(controller.settings.video.enabled).toBe(false)
+    expect(controller.stream.getVideoTracks()).toHaveLength(0)
+
+    audio.end()
+    expect(ended).toEqual(['video', 'audio'])
+    expect(controller.settings.audio.enabled).toBe(false)
+    expect(controller.stream.getAudioTracks()).toHaveLength(0)
   })
 })

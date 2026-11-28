@@ -16,6 +16,10 @@ export interface ChildMediaOptions {
   audio?: boolean
 }
 
+export interface ChildMediaCallbacks {
+  onTrackEnded?: (kind: 'audio' | 'video') => void
+}
+
 export function videoConstraints(options: ChildMediaOptions = {}): MediaTrackConstraints {
   const constraints: ResizableTrackConstraints = {
     facingMode: { ideal: 'environment' },
@@ -96,7 +100,10 @@ export class ChildMediaController {
   private currentStream = new MediaStream()
   private stopped = false
 
-  constructor(options: ChildMediaOptions = {}) {
+  constructor(
+    options: ChildMediaOptions = {},
+    private readonly callbacks: ChildMediaCallbacks = {}
+  ) {
     this.options = options
   }
 
@@ -130,6 +137,8 @@ export class ChildMediaController {
     }
     this.rawVideo = stream.getVideoTracks()[0] ?? null
     this.rawAudio = stream.getAudioTracks()[0] ?? null
+    this.watchTrack('video', this.rawVideo)
+    this.watchTrack('audio', this.rawAudio)
     this.videoSettings.enabled = this.rawVideo !== null
     this.audioSettings.enabled = this.rawAudio !== null
     await this.applyVideoConstraints()
@@ -173,6 +182,7 @@ export class ChildMediaController {
       }
       this.rawVideo?.stop()
       this.rawVideo = track
+      this.watchTrack('video', track)
       await this.applyVideoConstraints()
       this.syncStream()
       return track
@@ -204,6 +214,7 @@ export class ChildMediaController {
         return
       }
       this.rawVideo = track
+      this.watchTrack('video', track)
       await this.applyVideoConstraints()
     } catch {
       this.rawVideo = null
@@ -231,10 +242,65 @@ export class ChildMediaController {
       return null
     }
     this.rawVideo = track
+    this.watchTrack('video', track)
     this.videoSettings.enabled = true
     await this.applyVideoConstraints()
     this.syncStream()
     return track
+  }
+
+  async restartVideo(): Promise<MediaStreamTrack> {
+    if (this.stopped) throw new Error('The camera is not running.')
+    this.rawVideo?.stop()
+    this.rawVideo = null
+    this.videoSettings.enabled = false
+    this.syncStream()
+    try {
+      const track = await this.captureVideoTrack()
+      if (this.stopped) {
+        track.stop()
+        throw new Error('The camera is not running.')
+      }
+      this.rawVideo = track
+      this.watchTrack('video', track)
+      this.videoSettings.enabled = true
+      await this.applyVideoConstraints()
+      this.syncStream()
+      return track
+    } catch (cause) {
+      this.videoSettings.enabled = false
+      this.syncStream()
+      throw cause
+    }
+  }
+
+  async restartAudio(): Promise<MediaStreamTrack> {
+    if (this.stopped) throw new Error('The microphone is not running.')
+    this.stopAudioGraph()
+    this.rawAudio?.stop()
+    this.rawAudio = null
+    this.audioSettings.enabled = false
+    this.syncStream()
+    try {
+      const stream = await openChildMedia({ ...this.options, video: false })
+      const track = stream.getAudioTracks()[0]
+      if (!track) throw new Error('The microphone did not provide an audio track.')
+      if (this.stopped) {
+        track.stop()
+        throw new Error('The microphone is not running.')
+      }
+      this.rawAudio = track
+      this.watchTrack('audio', track)
+      this.audioSettings.enabled = true
+      await this.applyAudioConstraints()
+      await this.rebuildAudioGraph()
+      this.syncStream()
+      return this.audioTrack ?? track
+    } catch (cause) {
+      this.audioSettings.enabled = false
+      this.syncStream()
+      throw cause
+    }
   }
 
   async setAudioEnabled(enabled: boolean): Promise<MediaStreamTrack | null> {
@@ -258,6 +324,7 @@ export class ChildMediaController {
       return null
     }
     this.rawAudio = track
+    this.watchTrack('audio', track)
     this.audioSettings.enabled = true
     await this.applyAudioConstraints()
     await this.rebuildAudioGraph()
@@ -384,6 +451,24 @@ export class ChildMediaController {
       this.processedAudio.stop()
     }
     this.processedAudio = null
+  }
+
+  private watchTrack(kind: 'audio' | 'video', track: MediaStreamTrack | null): void {
+    if (!track) return
+    track.onended = () => {
+      if (kind === 'video') {
+        if (this.rawVideo !== track) return
+        this.rawVideo = null
+        this.videoSettings.enabled = false
+      } else {
+        if (this.rawAudio !== track) return
+        this.stopAudioGraph()
+        this.rawAudio = null
+        this.audioSettings.enabled = false
+      }
+      this.syncStream()
+      this.callbacks.onTrackEnded?.(kind)
+    }
   }
 
   private syncStream(): void {

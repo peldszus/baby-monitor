@@ -149,6 +149,7 @@ One `RTCDataChannel` (`ordered: true`, label `control`), encrypted like the medi
 | parent → child | `set-video`     | `{enabled, fps, scaleDownBy, maxBitrate}`                                                                                                      |
 | parent → child | `set-audio`     | `{enabled, gain, noiseSuppression, autoGainControl}`                                                                                           |
 | parent → child | `set-screen`    | `{dark}`                                                                                                                                       |
+| parent → child | `restart-media` | `{audio, video}`; re-capture the selected tracks without renegotiating                                                                         |
 | parent → child | `end`           | no payload; stop the child stream and return to pairing                                                                                        |
 | child → parent | `status`        | `{battery, charging, fps, width, height, bitrate, audioLevel, screenDark, zoomCaps}`; `screenDark` also syncs a child-local dark-screen toggle |
 | child → parent | `ack` / `error` | acknowledgement or error for a command (`id`)                                                                                                  |
@@ -164,7 +165,9 @@ Rules:
 
 ### 7.1 Reliability
 
-- **Heartbeat:** `ping` every 2 s. If `pong` is missing (for example for 6 s) or `connectionState` changes to `disconnected`/`failed`, the parent device raises a **loud alarm** (warning tone via Web Audio, clear fullscreen warning). A baby monitor that fails silently is more dangerous than none.
+- **Three-channel health:** the parent evaluates control, audio and video separately. A missing `pong` for 6 s is a **delayed control channel**: amber inline warning, no sound, no modal, clears on the next pong. A wanted audio or video stream that stops is a **red alert** with the audible warning and a cause-specific repair action; the surviving stream keeps playing. Both streams lost with no working control channel is `lost` and requires a new pairing. The parent uses its own `inbound-rtp` counters (video 4 s, audio 8 s), not only the child's status, so child-thread jank cannot fake a media loss.
+- **Repair without re-pairing:** `restart-media` asks the child to stop and re-capture the affected track, replace the sender track and report the new status. The audio or video that still works is not interrupted.
+- **Clean stop:** either device can send an `end` message. The other side stops its tracks, returns to the home screen, and shows a timestamped notice. An abrupt loss stays on the alarm path.
 - **Clean stop:** either device can send an `end` message. The other side stops its tracks, returns to the home screen, and shows a timestamped notice. An abrupt loss stays on the alarm path.
 - The alarm sound must be “unlocked” beforehand by a user action (autoplay rules): play a short tone when monitoring starts.
 - Automatic reconnection attempts (see 4.5), then a clear prompt for a new pairing.

@@ -9,6 +9,9 @@ const props = defineProps<{
   reconnecting?: boolean
   wakeLockActive?: boolean
   wakeLockSupported?: boolean
+  videoMissing?: boolean
+  audioMissing?: boolean
+  controlStalled?: boolean
 }>()
 
 const labels: Record<SessionState, string> = {
@@ -36,6 +39,21 @@ const color = computed(() => colors[props.state])
 <template>
   <div class="status-row">
     <v-chip :color="color" variant="tonal" data-testid="connection-state">{{ label }}</v-chip>
+    <v-chip v-if="videoMissing" size="small" color="error" variant="tonal" data-testid="video-lost">
+      No video
+    </v-chip>
+    <v-chip v-if="audioMissing" size="small" color="error" variant="tonal" data-testid="audio-lost">
+      No audio
+    </v-chip>
+    <v-chip
+      v-if="controlStalled"
+      size="small"
+      color="warning"
+      variant="tonal"
+      data-testid="control-stalled"
+    >
+      Control channel unresponsive
+    </v-chip>
     <span class="peer-state">WebRTC: {{ peerState }}</span>
     <v-chip v-if="rttMs !== null" size="small" variant="text" data-testid="rtt">
       {{ rttMs }} ms

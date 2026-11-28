@@ -1,16 +1,36 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { mdiAlertOctagonOutline } from '@mdi/js'
+import type { HealthAction } from '@/core/health'
 
-defineProps<{
-  active: boolean
-  muted: boolean
-  reconnecting: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    active: boolean
+    muted: boolean
+    reconnecting: boolean
+    title?: string
+    detail?: string
+    actions?: HealthAction[]
+    restartPending?: boolean
+  }>(),
+  {
+    title: 'Connection lost',
+    detail: 'The connection did not recover. Pair again.',
+    actions: () => [],
+  }
+)
 
 defineEmits<{
   silence: []
   stop: []
+  'restart-audio': []
+  'restart-video': []
+  're-pair': []
 }>()
+
+const restartAudio = computed(() => props.actions.includes('restart-audio'))
+const restartVideo = computed(() => props.actions.includes('restart-video'))
+const repair = computed(() => props.actions.includes('re-pair'))
 </script>
 
 <template>
@@ -24,17 +44,44 @@ defineEmits<{
       data-testid="alarm-overlay"
     >
       <v-icon :icon="mdiAlertOctagonOutline" size="64" color="white" />
-      <h1>Connection lost</h1>
-      <p>Check the child device now.</p>
-      <p class="alarm-detail">
-        {{ reconnecting ? 'Trying to reconnect…' : 'The connection did not recover. Pair again.' }}
-      </p>
+      <h1>{{ title }}</h1>
+      <p>{{ detail }}</p>
+      <p v-if="reconnecting" class="alarm-detail">Trying to reconnect…</p>
       <p v-if="muted" class="alarm-detail" data-testid="alarm-muted">Alarm sound is silenced.</p>
       <div class="alarm-actions">
         <v-btn
-          v-if="!muted"
+          v-if="restartVideo"
           color="white"
           variant="flat"
+          :disabled="restartPending"
+          data-testid="alarm-restart-video"
+          @click="$emit('restart-video')"
+        >
+          Restart video
+        </v-btn>
+        <v-btn
+          v-if="restartAudio"
+          color="white"
+          variant="flat"
+          :disabled="restartPending"
+          data-testid="alarm-restart-audio"
+          @click="$emit('restart-audio')"
+        >
+          Restart audio
+        </v-btn>
+        <v-btn
+          v-if="repair"
+          color="white"
+          variant="flat"
+          data-testid="alarm-repair"
+          @click="$emit('re-pair')"
+        >
+          Re-pair
+        </v-btn>
+        <v-btn
+          v-if="!muted"
+          color="white"
+          variant="outlined"
           data-testid="alarm-silence"
           @click="$emit('silence')"
         >

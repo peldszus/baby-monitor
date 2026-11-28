@@ -58,7 +58,9 @@ src/
     camera.ts                # Video input listing and normal-rear-camera preference
     media-child.ts           # Capture tracks, gain graph, constraints and replaceTrack helpers
     media-settings.ts        # Shared defaults, ranges and UI presets for M2 controls
-    media-stats.ts           # getStats() summary for actual fps, size, bitrate and audio level
+    media-stats.ts           # Outbound status summary and inbound receive counters
+    media-flow.ts            # Per-channel receive-counter activity windows
+    health.ts                # Pure control/audio/video health decision table
     scanner.ts               # BarcodeDetector scanner with jsQR fallback
   composables/
     usePeerSession.ts        # Role session orchestration used by both views
@@ -69,8 +71,9 @@ src/
     VideoStream.vue          # Fit-to-stream child preview around a <video>
     CameraSelect.vue         # Shared camera picker for the child and QR scanner
     PresentationVideo.vue    # Parent canvas presentation, gestures and PiP
-    ConnectionStatus.vue     # State, peer state, RTT, reconnect and wake-lock status
-    AlarmOverlay.vue         # Fullscreen parent warning when the connection fails
+    ConnectionStatus.vue     # State, peer state, per-stream health and wake-lock status
+    ChannelWarning.vue       # Amber inline warning above the presentation
+    AlarmOverlay.vue         # Red parent overlay with cause-specific repair actions
     PairingSteps.vue         # Three-node pairing progress indicator
     TextCodePanel.vue        # Collapsible text-code fallback
   views/
@@ -103,7 +106,8 @@ that directory.
 - The control channel is one ordered `RTCDataChannel` labelled `control`. Messages are versioned
   JSON with an `id`, and `decodeControlMessage` rejects unknown types, bad shapes, oversized
   messages and out-of-range values. M2 adds `set-video`, `set-audio` and `status`; every value has
-  an explicit range. `end` is a payload-free teardown message that either role can send.
+  an explicit range. `restart-media {audio, video}` asks the child to re-capture one or both tracks
+  without renegotiating. `end` is a payload-free teardown message that either role can send.
 - `PeerSession` always uses `iceServers: []`, waits for complete ICE gathering before returning an
   SDP, and keeps media and control on the same encrypted peer connection. Pairing creates only the
   data channel; `startMedia` adds the child's tracks after the channel is open and triggers a media
@@ -137,11 +141,26 @@ that directory.
   **Show child code again** link. Text codes live in collapsed expansion panels so the QR flow
   stays above the fold. Pairing views use compact spacing and a viewport-height QR size; E2E checks
   320×568, 360×640 and 390×844 without page scrolling.
-- M3 operation: `HeartbeatMonitor` starts only when media is connected, so pairing delay cannot
-  raise a false alarm. The parent raises `alarmActive` after six seconds without a pong or on a
-  WebRTC failure while connected/degraded. `WebAudioAlarm` unlocks on the first parent pointer
-  event and again when monitoring starts; unlocking resumes the audio context silently and
-  never plays a test tone. The visual warning stays until recovery or stop.
+- M3 operation uses a three-channel health model. Control is `ok`, `delayed` (no pong for six
+  seconds) or `closed`; audio and video are each `flowing`, `stalled` or `off`. Activation comes
+  from the parent's switches, confirmation from the latest child `status`, and availability from
+  the parent's own `inbound-rtp` counters: video has a 4 s window, audio 8 s. `media-flow.ts`
+  measures counter activity; `health.ts` is a pure, fully unit-tested decision table.
+- A delayed or closed control channel with media still arriving is an amber `ChannelWarning`; it
+  never opens the modal or sounds the alarm and clears on the next pong. A stalled wanted stream is
+  a red `AlarmOverlay` with `Restart video` or `Restart audio`; a total media loss with a broken
+  control channel is `lost` and offers only `Re-pair`. An 8 s startup grace and a short grace after
+  re-enabling a stream prevent transition false positives.
+- `ChildMediaController.restartVideo()`/`restartAudio()` stop the old track, capture a fresh one,
+  re-apply constraints and the audio graph, and leave the replacement to `replaceTrack`. Device-side
+  `ended` events mark the affected stream off in the next status; they never re-capture silently.
+  Repairs travel as `restart-media` over the open control channel, so the surviving stream keeps
+  playing.
+- `HeartbeatMonitor` starts only when media is connected, so pairing delay cannot raise a false
+  warning. `WebAudioAlarm` unlocks on the first parent pointer event and again when monitoring
+  starts; unlocking resumes the audio context silently and never plays a test tone. The alarm
+  stops automatically when the health verdict leaves `alert`/`lost`, and stays silenced after the
+  user presses `Silence alarm`.
 - `ScreenWakeLock` requests `screen` while visible and re-requests it after `visibilitychange`.
   The status row reports whether the lock is active or unavailable. Session cleanup preserves the
   parent lock while `alarmActive` is true; stopping monitoring or leaving the view releases it.
@@ -152,8 +171,9 @@ that directory.
   `exitAppFullscreen` and the overlay are best effort where fullscreen is blocked.
 - On `disconnected`, both sides call `RTCPeerConnection.restartIce()` up to three times, four
   seconds apart, while the data channel can still carry the negotiation. If the channel closes or
-  the restart fails, the session moves to `lost`, the parent alarm stays visible, and the UI asks
-  for a new pairing.
+  the restart fails, the session moves to `lost`, the red overlay stays visible, and the UI asks
+  for a new pairing. The parent's own receive counters survive child-thread jank and data-channel
+  stalls, so per-stream loss is not inferred from a stale status alone.
 - M4 presentation: the parent keeps rotation, zoom and normalized pan in `presentation.ts`.
   When transformed, the raw `<video>` is hidden behind the canvas. This also prevents a rotated
   fullscreen view from showing the unrotated video around the canvas after an orientation change.
@@ -201,8 +221,9 @@ Current milestone status:
   bitrate, gain, noise suppression, automatic gain, volume, actual status display and a two-second
   bidirectional RTT heartbeat.
 - **M3 (operation):** complete — screen Wake Lock with visibility reacquisition, parent-controlled
-  black fullscreen child display, six-second heartbeat alarm with Web Audio warning, automatic ICE
-  restart attempts and a clear pairing prompt when recovery fails.
+  and child-local black fullscreen display, three-channel health with amber control warnings and
+  red per-stream alarms, in-place media restart over the control channel, automatic ICE restart
+  attempts and a clear re-pair prompt when recovery fails.
 - **M4 (presentation):** complete — 90° rotation, 1–4× digital zoom, drag/pinch panning, reset,
   native Picture-in-Picture at identity and canvas PiP for transformed views.
 - **M5 (PWA/hardening):** complete — install prompt and iOS hint, precached offline shell,
@@ -221,9 +242,12 @@ bitrate, enables noise suppression and automatic gain, sets gain and volume, rot
 pans, resets the presentation, enters and leaves fullscreen, opens native and canvas PiP, toggles
 the child's dark screen, and verifies the child's tracks and reported status. A separate case
 closes the child context and checks that the parent alarm appears, can be silenced and can be
-stopped. Another dispatches
-`pagehide` on the parent and checks that the child returns to pairing without an error. Three
-additional cases check that the pairing screens do not scroll at phone viewport sizes.
+stopped. Three health cases stop the child's camera, then the microphone, and verify the red
+overlay, the surviving stream, the repair button and recovery without re-pairing; a fourth blocks
+the child's main thread for nine seconds and verifies that a delayed pong produces only the amber
+warning, never the alarm, and clears itself. Another dispatches `pagehide` on the parent and checks
+that the child returns to pairing without an error. Three additional cases check that the pairing
+screens do not scroll at phone viewport sizes.
 `e2e/scanner.spec.ts` feeds a generated QR video through a fake camera and verifies the automatic
 scanner, including the jsQR fallback when `BarcodeDetector` throws. `e2e/pwa.spec.ts` runs against
 `vite preview` with service workers enabled, checks PWA metadata and the install prompt, then goes

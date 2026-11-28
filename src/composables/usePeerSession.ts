@@ -6,6 +6,7 @@ import {
   createNegotiate,
   createPing,
   createPong,
+  createRestartMedia,
   createSetAudio,
   createSetScreen,
   createSetVideo,
@@ -13,6 +14,7 @@ import {
   decodeControlMessage,
   encodeControlMessage,
   type ControlMessage,
+  type RestartMediaMessage,
   type SetAudioMessage,
   type SetScreenMessage,
   type SetVideoMessage,
@@ -20,8 +22,10 @@ import {
 } from '@/core/control'
 import { WebAudioAlarm } from '@/core/alarm'
 import { listVideoInputs, preferNormalCamera, type CameraDevice } from '@/core/camera'
+import { evaluateHealth, type ControlHealth, type HealthVerdict } from '@/core/health'
 import { HeartbeatMonitor } from '@/core/heartbeat'
 import { ChildMediaController, stopStream } from '@/core/media-child'
+import { MediaFlowMonitor } from '@/core/media-flow'
 import {
   DEFAULT_AUDIO_SETTINGS,
   DEFAULT_VIDEO_SETTINGS,
@@ -125,6 +129,20 @@ export function usePeerSession(role: PeerRole) {
   const reconnecting = ref(false)
   const wakeLockActive = ref(false)
   const wakeLockSupported = ref(false)
+  const health = ref<HealthVerdict>(
+    evaluateHealth({
+      control: 'ok',
+      graceActive: true,
+      sessionLost: false,
+      audio: { wanted: false, confirmed: false, flowing: false },
+      video: { wanted: false, confirmed: false, flowing: false },
+    })
+  )
+  const warningActive = ref(false)
+  const controlStalled = ref(false)
+  const audioFlowing = ref(false)
+  const videoFlowing = ref(false)
+  const restartPending = ref(false)
 
   const unlockAlarm = (): void => {
     void alarm?.unlock()
@@ -139,9 +157,20 @@ export function usePeerSession(role: PeerRole) {
   let statusTimer: ReturnType<typeof setInterval> | null = null
   let pingTimer: ReturnType<typeof setInterval> | null = null
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  let healthTimer: ReturnType<typeof setInterval> | null = null
+  let flowTimer: ReturnType<typeof setInterval> | null = null
   let reconnectTimer: ReturnType<typeof setInterval> | null = null
   let reconnectAttempts = 0
   let statusInFlight = false
+  let flowInFlight = false
+  let connectedAt: number | null = null
+  let flowResumeGraceUntil = 0
+  let mediaChangeGraceUntil = 0
+  let restartStatuses = 0
+  let restartTimer: ReturnType<typeof setTimeout> | null = null
+  let restartTimedOut = false
+  let batterySample: { battery: number | null; charging: boolean | null; at: number } | null = null
+  const flow = new MediaFlowMonitor()
   let channel: RTCDataChannel | null = null
   let offerSdp = ''
   let answerSdp = ''
@@ -190,14 +219,13 @@ export function usePeerSession(role: PeerRole) {
     stopHeartbeat()
     heartbeat.start()
     heartbeatTimer = setInterval(() => {
-      if (role === 'parent' && (state.value === 'connected' || state.value === 'degraded')) {
-        if (!heartbeat.isStale()) return
-        if (state.value === 'connected') {
-          send('degraded')
-          scheduleReconnect()
-        }
-        triggerAlarm()
+      if (role !== 'parent' || !(state.value === 'connected' || state.value === 'degraded')) return
+      if (!heartbeat.isStale()) return
+      if (state.value === 'connected') {
+        send('degraded')
+        scheduleReconnect()
       }
+      refreshHealth()
     }, 1000)
   }
 
@@ -207,14 +235,146 @@ export function usePeerSession(role: PeerRole) {
     alarm?.stop()
   }
 
-  function triggerAlarm(): void {
-    if (role !== 'parent' || alarmActive.value) return
-    if (state.value !== 'connected' && state.value !== 'degraded') return
-    alarmActive.value = true
-    alarmMuted.value = false
-    void wakeLock.acquire()
-    alarm?.start()
+  function applyHealthVerdict(verdict: HealthVerdict): void {
+    health.value = verdict
+    warningActive.value = verdict.level === 'warning'
+    if (verdict.level === 'alert' || verdict.level === 'lost') {
+      if (!alarmActive.value) {
+        alarmActive.value = true
+        alarmMuted.value = false
+        void wakeLock.acquire()
+        alarm?.start()
+      }
+    } else if (alarmActive.value) {
+      clearAlarm()
+    }
   }
+
+  function clearRestartTimeout(): void {
+    if (restartTimer) clearTimeout(restartTimer)
+    restartTimer = null
+    restartTimedOut = false
+  }
+
+  function refreshHealth(): void {
+    if (role !== 'parent') return
+    const now = performance.now()
+    const control: ControlHealth =
+      state.value === 'lost' || !channel || channel.readyState !== 'open'
+        ? 'closed'
+        : heartbeat.isStale()
+          ? 'delayed'
+          : 'ok'
+    controlStalled.value = control !== 'ok'
+    const flowState = flow.state(now)
+    audioFlowing.value = flowState.audioFlowing
+    videoFlowing.value = flowState.videoFlowing
+    const status = mediaStatus.value
+    let verdict = evaluateHealth({
+      control,
+      graceActive:
+        (connectedAt !== null && now - connectedAt < 8000) ||
+        now < flowResumeGraceUntil ||
+        now < mediaChangeGraceUntil,
+      sessionLost:
+        state.value === 'lost' || peerState.value === 'failed' || peerState.value === 'closed',
+      audio: {
+        wanted: audioSettings.value.enabled,
+        confirmed: status?.audioEnabled ?? false,
+        flowing: flowState.audioFlowing,
+      },
+      video: {
+        wanted: videoSettings.value.enabled,
+        confirmed: status?.videoEnabled ?? false,
+        flowing: flowState.videoFlowing,
+      },
+    })
+    if (verdict.level !== 'alert' && verdict.level !== 'lost') clearRestartTimeout()
+    if (restartTimedOut && verdict.level === 'alert' && control === 'delayed') {
+      verdict = {
+        ...verdict,
+        actions: verdict.actions.includes('re-pair')
+          ? verdict.actions
+          : [...verdict.actions, 're-pair'],
+        detail: `${verdict.detail} Restart did not get through.`,
+      }
+    }
+    applyHealthVerdict(verdict)
+  }
+
+  function stopHealthLoop(): void {
+    if (healthTimer) clearInterval(healthTimer)
+    healthTimer = null
+  }
+
+  function startHealthLoop(): void {
+    if (role !== 'parent') return
+    stopHealthLoop()
+    refreshHealth()
+    healthTimer = setInterval(refreshHealth, 1000)
+  }
+
+  function stopFlowLoop(): void {
+    if (flowTimer) clearInterval(flowTimer)
+    flowTimer = null
+    flowInFlight = false
+    flow.reset()
+    audioFlowing.value = false
+    videoFlowing.value = false
+  }
+
+  async function sampleInboundFlow(): Promise<void> {
+    if (role !== 'parent' || !peer || flowInFlight) return
+    flowInFlight = true
+    try {
+      flow.record(await peer.getInboundStats())
+      const state = flow.state()
+      audioFlowing.value = state.audioFlowing
+      videoFlowing.value = state.videoFlowing
+    } catch {
+      // A closed connection can reject getStats(); the next sample stops.
+    } finally {
+      flowInFlight = false
+    }
+  }
+
+  function startFlowLoop(): void {
+    if (role !== 'parent') return
+    stopFlowLoop()
+    void sampleInboundFlow()
+    flowTimer = setInterval(() => {
+      void sampleInboundFlow()
+    }, 2000)
+  }
+
+  function resetHealth(): void {
+    stopHealthLoop()
+    stopFlowLoop()
+    connectedAt = null
+    flowResumeGraceUntil = 0
+    mediaChangeGraceUntil = 0
+    restartPending.value = false
+    restartStatuses = 0
+    clearRestartTimeout()
+    health.value = evaluateHealth({
+      control: 'ok',
+      graceActive: true,
+      sessionLost: false,
+      audio: { wanted: false, confirmed: false, flowing: false },
+      video: { wanted: false, confirmed: false, flowing: false },
+    })
+    warningActive.value = false
+    controlStalled.value = false
+  }
+
+  function onVisibilityChange(): void {
+    if (role !== 'parent' || document.visibilityState !== 'visible') return
+    heartbeat.start()
+    flow.reset()
+    flowResumeGraceUntil = performance.now() + 2500
+    void sampleInboundFlow().then(refreshHealth)
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
 
   function silenceAlarm(): void {
     if (!alarmActive.value) return
@@ -268,6 +428,8 @@ export function usePeerSession(role: PeerRole) {
     stopPingLoop()
     stopHeartbeat()
     stopReconnect()
+    stopHealthLoop()
+    stopFlowLoop()
     if (!(role === 'parent' && alarmActive.value)) void wakeLock.release()
     if (screenDark.value) {
       screenDark.value = false
@@ -290,6 +452,8 @@ export function usePeerSession(role: PeerRole) {
     mediaStatus.value = null
     batteryLevel.value = null
     charging.value = null
+    batterySample = null
+    clearRestartTimeout()
     rttMs.value = null
     videoSettings.value = { ...DEFAULT_VIDEO_SETTINGS }
     audioSettings.value = { ...DEFAULT_AUDIO_SETTINGS }
@@ -310,22 +474,27 @@ export function usePeerSession(role: PeerRole) {
   }
 
   function fail(cause: unknown, fallback: string): void {
-    if (role === 'parent' && (state.value === 'connected' || state.value === 'degraded')) {
-      triggerAlarm()
-    }
     error.value = cause instanceof Error ? cause.message : fallback
     send('lost')
+    refreshHealth()
     cleanupPeer()
   }
 
   function maybeConnected(): void {
     if (!mediaReady || peerState.value !== 'connected') return
-    if (state.value === 'connecting') send('connected')
+    const entering = state.value === 'connecting'
+    if (entering) send('connected')
     else if (state.value === 'degraded') send('recovered')
     else return
     stopReconnect()
-    clearAlarm()
     startHeartbeat()
+    if (entering) {
+      connectedAt = performance.now()
+      startFlowLoop()
+      startHealthLoop()
+    } else {
+      refreshHealth()
+    }
     void wakeLock.acquire()
     void alarm?.unlock()
     pairingProgress.value = null
@@ -428,6 +597,17 @@ export function usePeerSession(role: PeerRole) {
     }
   }
 
+  async function readBatteryCached(): Promise<{
+    battery: number | null
+    charging: boolean | null
+  }> {
+    const now = performance.now()
+    if (batterySample && now - batterySample.at < 30_000) return batterySample
+    const next = await readBattery()
+    batterySample = { ...next, at: now }
+    return next
+  }
+
   async function sendStatus(): Promise<void> {
     if (role !== 'child' || !peer || !channel || channel.readyState !== 'open') return
     if (statusInFlight) return
@@ -448,7 +628,7 @@ export function usePeerSession(role: PeerRole) {
         fallbackHeight: size.height,
       })
       mediaStatus.value = stats
-      const battery = await readBattery()
+      const battery = await readBatteryCached()
       batteryLevel.value = battery.battery
       charging.value = battery.charging
       if (channel?.readyState !== 'open') return
@@ -516,12 +696,18 @@ export function usePeerSession(role: PeerRole) {
 
   function updateVideoSettings(partial: Partial<VideoSettings>): void {
     if (role !== 'parent') return
+    if (partial.enabled === true && !videoSettings.value.enabled) {
+      mediaChangeGraceUntil = performance.now() + 6000
+    }
     videoSettings.value = { ...videoSettings.value, ...partial }
     sendControl(createSetVideo(videoSettings.value))
   }
 
   function updateAudioSettings(partial: Partial<AudioSettings>): void {
     if (role !== 'parent') return
+    if (partial.enabled === true && !audioSettings.value.enabled) {
+      mediaChangeGraceUntil = performance.now() + 6000
+    }
     audioSettings.value = { ...audioSettings.value, ...partial }
     sendControl(createSetAudio(audioSettings.value))
   }
@@ -555,6 +741,56 @@ export function usePeerSession(role: PeerRole) {
     await setScreenDark(false)
   }
 
+  function restartMedia(request: { audio: boolean; video: boolean }): boolean {
+    if (role !== 'parent') return false
+    if (!channel || channel.readyState !== 'open') {
+      error.value = 'The control channel is closed. Re-pair to restart the stream.'
+      return false
+    }
+    if (!sendControl(createRestartMedia(request))) return false
+    restartPending.value = true
+    restartStatuses = 0
+    clearRestartTimeout()
+    restartTimer = setTimeout(() => {
+      restartTimedOut = true
+      refreshHealth()
+    }, 15_000)
+    return true
+  }
+
+  async function applyRestartMedia(message: RestartMediaMessage): Promise<void> {
+    if (role !== 'child' || !media || !peer) return
+    error.value = null
+    if (message.video) {
+      try {
+        const track = await media.restartVideo()
+        await peer.replaceVideoTrack(track)
+        await peer.applyVideoParameters(media.settings.video)
+      } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : 'Could not restart the video.'
+      } finally {
+        videoSettings.value = { ...media.settings.video }
+      }
+    }
+    if (message.audio) {
+      try {
+        const track = await media.restartAudio()
+        await peer.replaceAudioTrack(track)
+        await media.setAudioSettings(media.settings.audio)
+      } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : 'Could not restart the audio.'
+      } finally {
+        audioSettings.value = { ...media.settings.audio }
+      }
+    }
+    localStream.value = media.stream
+    await sendStatus()
+  }
+
+  function rePair(): void {
+    reset()
+  }
+
   async function handleControl(raw: unknown): Promise<void> {
     const result = decodeControlMessage(raw)
     if (!result.ok) return
@@ -575,9 +811,9 @@ export function usePeerSession(role: PeerRole) {
     }
     if (message.type === 'pong') {
       heartbeat.markSeen()
-      if (alarmActive.value) clearAlarm()
       if (state.value === 'degraded' && peerState.value === 'connected') maybeConnected()
       rttMs.value = Math.max(0, Math.round(performance.now() - message.t))
+      refreshHealth()
       return
     }
     if (message.type === 'set-video') {
@@ -590,6 +826,10 @@ export function usePeerSession(role: PeerRole) {
     }
     if (message.type === 'set-screen') {
       if (role === 'child') await applySetScreen(message)
+      return
+    }
+    if (message.type === 'restart-media') {
+      if (role === 'child') await applyRestartMedia(message)
       return
     }
     if (message.type === 'status') {
@@ -610,6 +850,11 @@ export function usePeerSession(role: PeerRole) {
         batteryLevel.value = status.battery
         charging.value = status.charging
         screenDark.value = status.screenDark
+        if (restartPending.value) {
+          restartStatuses += 1
+          if (restartStatuses >= 2) restartPending.value = false
+        }
+        refreshHealth()
       }
       return
     }
@@ -634,7 +879,14 @@ export function usePeerSession(role: PeerRole) {
     mediaStarted = true
     pairingProgress.value = 'Starting camera and microphone…'
     try {
-      media = new ChildMediaController()
+      const onTrackEnded = (kind: 'audio' | 'video'): void => {
+        if (!media) return
+        if (kind === 'video') videoSettings.value = { ...media.settings.video }
+        else audioSettings.value = { ...media.settings.audio }
+        localStream.value = media.stream
+        void sendStatus()
+      }
+      media = new ChildMediaController({}, { onTrackEnded })
       await media.start()
       if (closedByUs || !peer) {
         media.stop()
@@ -712,11 +964,12 @@ export function usePeerSession(role: PeerRole) {
         } else if (nextState === 'disconnected') {
           send('degraded')
           scheduleReconnect()
+          refreshHealth()
         } else if (nextState === 'failed' || nextState === 'closed') {
-          triggerAlarm()
           stopReconnect()
           error.value = 'The connection was lost. Pair again.'
           send('lost')
+          refreshHealth()
           cleanupPeer()
         }
       },
@@ -748,6 +1001,7 @@ export function usePeerSession(role: PeerRole) {
     error.value = null
     pairingProgress.value = null
     cleanupPeer()
+    resetHealth()
     clearPairing()
     send('start-pairing')
 
@@ -770,6 +1024,7 @@ export function usePeerSession(role: PeerRole) {
       return false
     }
     clearAlarm()
+    resetHealth()
     void wakeLock.release()
     error.value = null
 
@@ -869,6 +1124,7 @@ export function usePeerSession(role: PeerRole) {
   function reset(): void {
     clearAlarm()
     cleanupPeer()
+    resetHealth()
     send('reset')
     if (state.value !== 'idle') state.value = 'idle'
     error.value = null
@@ -879,6 +1135,7 @@ export function usePeerSession(role: PeerRole) {
   onBeforeUnmount(() => {
     sendEnd()
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('visibilitychange', onVisibilityChange)
     if (role === 'parent') {
       window.removeEventListener('pointerdown', unlockAlarm)
     } else {
@@ -918,6 +1175,12 @@ export function usePeerSession(role: PeerRole) {
     reconnecting,
     wakeLockActive,
     wakeLockSupported,
+    health,
+    warningActive,
+    controlStalled,
+    audioFlowing,
+    videoFlowing,
+    restartPending,
     startChild,
     acceptOffer,
     acceptAnswer,
@@ -927,6 +1190,8 @@ export function usePeerSession(role: PeerRole) {
     setVolume,
     setScreenDark,
     wakeScreen,
+    restartMedia,
+    rePair,
     silenceAlarm,
     endSession,
     reset,

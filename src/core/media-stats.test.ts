@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { summarizeMediaStats } from './media-stats'
+import { summarizeInboundStats, summarizeMediaStats } from './media-stats'
 
 function report(video: Record<string, unknown>, audio: Record<string, unknown> = {}) {
   return new Map([
@@ -74,5 +74,55 @@ describe('media stats', () => {
     )
     expect(result.snapshot).toEqual({})
     expect(result.status.videoEnabled).toBe(false)
+  })
+})
+
+describe('inbound media stats', () => {
+  it('maps audio and video receive counters', () => {
+    const report = new Map([
+      [
+        'audio',
+        {
+          type: 'inbound-rtp',
+          kind: 'audio',
+          bytesReceived: 1200,
+          packetsReceived: 15,
+          timestamp: 1000,
+        },
+      ],
+      [
+        'video',
+        {
+          type: 'inbound-rtp',
+          mediaType: 'video',
+          bytesReceived: 9000,
+          framesDecoded: 42,
+          timestamp: 1200,
+        },
+      ],
+    ]) as unknown as RTCStatsReport
+
+    expect(summarizeInboundStats(report)).toEqual({
+      at: 1200,
+      audioBytes: 1200,
+      audioPackets: 15,
+      videoBytes: 9000,
+      videoFrames: 42,
+    })
+  })
+
+  it('tolerates missing entries and non-numeric counters', () => {
+    const report = new Map([
+      ['video', { type: 'inbound-rtp', kind: 'video', bytesReceived: undefined }],
+      ['remote', { type: 'remote-inbound-rtp', kind: 'audio', bytesReceived: 900 }],
+    ]) as unknown as RTCStatsReport
+
+    expect(summarizeInboundStats(report)).toEqual({
+      at: 0,
+      audioBytes: 0,
+      audioPackets: 0,
+      videoBytes: 0,
+      videoFrames: 0,
+    })
   })
 })

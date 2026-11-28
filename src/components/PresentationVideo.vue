@@ -45,6 +45,7 @@ const props = defineProps<{
   muted?: boolean
   volume?: number
   warning?: boolean
+  videoMissing?: boolean
   testId?: string
 }>()
 
@@ -137,7 +138,7 @@ function drawWarning(ctx: CanvasRenderingContext2D, width: number): void {
   ctx.font = `600 ${padding}px sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText('Connection unstable', width / 2, padding * 1.5)
+  ctx.fillText(props.videoMissing ? 'No video' : 'Connection unstable', width / 2, padding * 1.5)
   ctx.textAlign = 'start'
   ctx.textBaseline = 'alphabetic'
 }
@@ -666,7 +667,7 @@ onBeforeUnmount(() => {
         data-testid="presentation-warning"
       >
         <v-icon :icon="mdiAlertCircleOutline" size="20" />
-        Connection lost
+        {{ videoMissing ? 'No video' : 'Connection unstable' }}
       </div>
       <v-btn
         v-if="fullscreen"
