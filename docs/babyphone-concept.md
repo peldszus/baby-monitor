@@ -23,7 +23,7 @@ Assessment: **Android/Chrome is well feasible. iOS/Safari is feasible in princip
 - **FR-5** Video settings controlled from the parent device: frame rate (slider), resolution/quality, bitrate.
 - **FR-6** Audio and video can be switched on and off separately from the parent device. When off, nothing is sent and the hardware is not running.
 - **FR-7** Child-device microphone sensitivity adjustable from the parent device; output volume adjustable on the parent device.
-- **FR-8** Child-device display can be set to “dark” from the parent device (as a black fullscreen surface, see 7.2).
+- **FR-8** Child-device display can be set to “dark” from either device (as a black fullscreen surface, see 7.2).
 - **FR-9** Parent device: rotate the picture, pan and zoom to a region of interest.
 - **FR-10** Parent device: floating overlay video with audio (Picture-in-Picture) while using other apps, with a way back to the app.
 - **FR-11** Long-running operation over several hours on both devices.
@@ -141,17 +141,17 @@ Once the data channel is open, the child device adds its audio and video tracks 
 
 One `RTCDataChannel` (`ordered: true`, label `control`), encrypted like the media. Versioned JSON messages with a `type`:
 
-| Direction      | Type            | Content                                                                              |
-| -------------- | --------------- | ------------------------------------------------------------------------------------ |
-| both           | `hello`         | `{v:1, role, caps}` with capabilities (for example supported constraints)            |
-| both           | `ping` / `pong` | `{t}` heartbeat, every 2 s                                                           |
-| both           | `negotiate`     | `{description: {type, sdp}}` media offer/answer over the data channel (4.6)          |
-| parent → child | `set-video`     | `{enabled, fps, scaleDownBy, maxBitrate}`                                            |
-| parent → child | `set-audio`     | `{enabled, gain, noiseSuppression, autoGainControl}`                                 |
-| parent → child | `set-screen`    | `{dark}`                                                                             |
-| parent → child | `end`           | no payload; stop the child stream and return to pairing                              |
-| child → parent | `status`        | `{battery, charging, fps, width, height, bitrate, audioLevel, screenDark, zoomCaps}` |
-| child → parent | `ack` / `error` | acknowledgement or error for a command (`id`)                                        |
+| Direction      | Type            | Content                                                                                                                                        |
+| -------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| both           | `hello`         | `{v:1, role, caps}` with capabilities (for example supported constraints)                                                                      |
+| both           | `ping` / `pong` | `{t}` heartbeat, every 2 s                                                                                                                     |
+| both           | `negotiate`     | `{description: {type, sdp}}` media offer/answer over the data channel (4.6)                                                                    |
+| parent → child | `set-video`     | `{enabled, fps, scaleDownBy, maxBitrate}`                                                                                                      |
+| parent → child | `set-audio`     | `{enabled, gain, noiseSuppression, autoGainControl}`                                                                                           |
+| parent → child | `set-screen`    | `{dark}`                                                                                                                                       |
+| parent → child | `end`           | no payload; stop the child stream and return to pairing                                                                                        |
+| child → parent | `status`        | `{battery, charging, fps, width, height, bitrate, audioLevel, screenDark, zoomCaps}`; `screenDark` also syncs a child-local dark-screen toggle |
+| child → parent | `ack` / `error` | acknowledgement or error for a command (`id`)                                                                                                  |
 
 Rules:
 
@@ -172,7 +172,7 @@ Rules:
 ### 7.2 Display and Power
 
 - **Wake Lock** (`navigator.wakeLock.request('screen')`) on both devices, re-request after `visibilitychange`.
-- **Child device “display off”:** truly switching off the screen is **not** possible from the browser. Workaround: on command show a purely **black fullscreen surface** (`requestFullscreen`, UI hidden). On OLED this saves a lot of power and nothing lights up the room; on LCD it saves little. Wake it with a long press or double tap to avoid accidental input. The system must not lock the display meanwhile, otherwise the camera stops.
+- **Child device “display off”:** truly switching off the screen is **not** possible from the browser. Workaround: show a purely **black fullscreen surface** (`requestFullscreen`, UI hidden), triggered by the parent command or the child's own switch. On OLED this saves a lot of power and nothing lights up the room; on LCD it saves little. Either device's control reflects the state reported by the child. Wake it with a long press or double tap to avoid accidental input. The system must not lock the display meanwhile, otherwise the camera stops.
 - Run the child device **on a charger**. Report the battery level via the Battery Status API where available (Chrome/Android, not Safari).
 - Power levers: low frame rate/resolution; video off (audio-only mode) is the biggest lever.
 - **Background on the parent device:** a locked screen or background use is unreliable (iOS especially). Recommended operation: Wake Lock and a dimmed or dark surface, or PiP (see 8). `<audio>` plus the Media Session API improves behavior but is not guaranteed.

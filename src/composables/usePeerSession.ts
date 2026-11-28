@@ -530,16 +530,14 @@ export function usePeerSession(role: PeerRole) {
     volume.value = Math.min(1, Math.max(0, value))
   }
 
-  function setScreenDark(enabled: boolean): void {
-    if (role !== 'parent') return
+  async function setScreenDark(enabled: boolean): Promise<void> {
+    if (role === 'parent') {
+      screenDark.value = enabled
+      if (!sendControl(createSetScreen(enabled))) screenDark.value = !enabled
+      return
+    }
     screenDark.value = enabled
-    if (!sendControl(createSetScreen(enabled))) screenDark.value = !enabled
-  }
-
-  async function applySetScreen(message: SetScreenMessage): Promise<void> {
-    if (role !== 'child') return
-    screenDark.value = message.dark
-    if (message.dark) {
+    if (enabled) {
       await enterAppFullscreen()
     } else {
       await exitAppFullscreen()
@@ -547,11 +545,14 @@ export function usePeerSession(role: PeerRole) {
     await sendStatus()
   }
 
+  async function applySetScreen(message: SetScreenMessage): Promise<void> {
+    if (role !== 'child') return
+    await setScreenDark(message.dark)
+  }
+
   async function wakeScreen(): Promise<void> {
     if (role !== 'child' || !screenDark.value) return
-    screenDark.value = false
-    await exitAppFullscreen()
-    await sendStatus()
+    await setScreenDark(false)
   }
 
   async function handleControl(raw: unknown): Promise<void> {

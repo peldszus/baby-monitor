@@ -146,8 +146,10 @@ that directory.
   The status row reports whether the lock is active or unavailable. Session cleanup preserves the
   parent lock while `alarmActive` is true; stopping monitoring or leaving the view releases it.
 - The parent sends `set-screen {dark}`; the child shows a black fixed overlay, tries
-  `requestFullscreen`, and reports `screenDark` in every status. Double-tap or long-press wakes the
-  child locally. `exitAppFullscreen` and the overlay are best effort where fullscreen is blocked.
+  `requestFullscreen`, and reports `screenDark` in every status. The child can also toggle the
+  overlay locally from its own switch; that path updates `screenDark` and sends a status right
+  away, so the parent switch follows. Double-tap or long-press wakes the child locally.
+  `exitAppFullscreen` and the overlay are best effort where fullscreen is blocked.
 - On `disconnected`, both sides call `RTCPeerConnection.restartIce()` up to three times, four
   seconds apart, while the data channel can still carry the negotiation. If the channel closes or
   the restart fails, the session moves to `lost`, the parent alarm stays visible, and the UI asks

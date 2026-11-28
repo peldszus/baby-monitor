@@ -35,6 +35,7 @@ const {
   startChild,
   acceptAnswer,
   switchVideoDevice,
+  setScreenDark,
   wakeScreen,
   endSession,
   reset,
@@ -119,6 +120,10 @@ async function stopMonitoring(): Promise<void> {
 }
 
 let wakePressTimer: ReturnType<typeof setTimeout> | null = null
+
+function setScreenDarkValue(value: boolean | null): void {
+  if (typeof value === 'boolean') void setScreenDark(value)
+}
 
 function cancelWakePress(): void {
   if (wakePressTimer) clearTimeout(wakePressTimer)
@@ -247,6 +252,20 @@ onBeforeRouteLeave(async () => {
         :wake-lock-supported="wakeLockSupported"
       />
       <VideoStream :stream="localStream" muted test-id="local-video" />
+      <section class="panel">
+        <h2>Screen</h2>
+        <v-switch
+          :model-value="screenDark"
+          label="Darken this screen"
+          color="primary"
+          hide-details
+          data-testid="child-screen-dark-toggle"
+          @update:model-value="setScreenDarkValue"
+        />
+        <p class="progress">
+          The parent can also darken this screen. Double-tap or press and hold to wake it.
+        </p>
+      </section>
       <section v-if="videoDevices.length > 1" class="panel">
         <h2>Camera</h2>
         <CameraSelect

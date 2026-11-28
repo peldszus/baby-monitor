@@ -132,9 +132,10 @@ advisories and prints the rest.
 - Both devices request a screen Wake Lock while monitoring and re-request it when the page becomes
   visible again. If the browser does not support it, the status row says so. The parent keeps the
   lock while the connection-lost alarm is visible, so the warning stays on screen.
-- The parent can switch the child display to a black fullscreen surface. On OLED screens this
-  saves power and keeps the room dark. Double-tap the child screen, or press and hold it, to wake
-  it locally.
+- Either device can switch the child display to a black fullscreen surface. On OLED screens this
+  saves power and keeps the room dark. The parent's switch and the child's local switch stay in
+  sync through the child's status messages. Double-tap the child screen, or press and hold it, to
+  wake it locally.
 - The parent unlocks a Web Audio warning tone with the first tap. If six seconds pass without a
   heartbeat response, or WebRTC reports a failure, a fullscreen warning appears and the tone
   sounds. You can silence the tone while the warning stays visible, or stop monitoring.
