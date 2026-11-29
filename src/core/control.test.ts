@@ -5,6 +5,7 @@ import {
   createNegotiate,
   createPing,
   createPong,
+  createRestartMedia,
   createSetAudio,
   createSetScreen,
   createSetVideo,
@@ -57,6 +58,8 @@ describe('control protocol', () => {
       autoGainControl: false,
     })
     const screen = createSetScreen(true)
+    const restartVideo = createRestartMedia({ audio: false, video: true })
+    const restartBoth = createRestartMedia({ audio: true, video: true })
     const end = createEnd()
     const status = createStatus({
       battery: 87,
@@ -74,7 +77,16 @@ describe('control protocol', () => {
       screenDark: false,
     })
 
-    for (const message of [video, audio, maxAudio, screen, end, status]) {
+    for (const message of [
+      video,
+      audio,
+      maxAudio,
+      screen,
+      restartVideo,
+      restartBoth,
+      end,
+      status,
+    ]) {
       expect(decodeControlMessage(encodeControlMessage(message))).toEqual({
         ok: true,
         message,
@@ -92,6 +104,9 @@ describe('control protocol', () => {
       '{"v":1,"id":"x","type":"set-audio","enabled":true,"gain":10.1,"noiseSuppression":false,"autoGainControl":false}',
       '{"v":1,"id":"x","type":"set-audio","enabled":true,"gain":1,"noiseSuppression":"yes","autoGainControl":false}',
       '{"v":1,"id":"x","type":"set-screen","dark":"yes"}',
+      '{"v":1,"id":"x","type":"restart-media","audio":"yes","video":true}',
+      '{"v":1,"id":"x","type":"restart-media","audio":true,"video":"yes"}',
+      '{"v":1,"id":"x","type":"restart-media","audio":false,"video":false}',
       '{"v":1,"id":"x","type":"status","battery":101,"charging":true,"fps":10,"width":640,"height":360,"bitrate":0,"audioLevel":0,"gain":1,"videoEnabled":true,"audioEnabled":true,"noiseSuppression":false,"autoGainControl":false,"screenDark":false}',
       '{"v":1,"id":"x","type":"status","battery":50,"charging":true,"fps":10,"width":640,"height":360,"bitrate":0,"audioLevel":1.1,"gain":1,"videoEnabled":true,"audioEnabled":true,"noiseSuppression":false,"autoGainControl":false,"screenDark":false}',
       '{"v":1,"id":"x","type":"status","battery":50,"charging":true,"fps":10,"width":640,"height":360,"bitrate":0,"audioLevel":0,"gain":1,"videoEnabled":true,"audioEnabled":true,"noiseSuppression":false,"autoGainControl":false,"screenDark":"yes"}',

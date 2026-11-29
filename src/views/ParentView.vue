@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { mdiCellphone, mdiQrcodeScan } from '@mdi/js'
 import AlarmOverlay from '@/components/AlarmOverlay.vue'
+import ChannelWarning from '@/components/ChannelWarning.vue'
 import ConnectionStatus from '@/components/ConnectionStatus.vue'
 import PairingSteps from '@/components/PairingSteps.vue'
 import QrScanner from '@/components/QrScanner.vue'
@@ -42,11 +43,17 @@ const {
   reconnecting,
   wakeLockActive,
   wakeLockSupported,
+  health,
+  warningActive,
+  controlStalled,
+  restartPending,
   acceptOffer,
   updateVideoSettings,
   updateAudioSettings,
   setVolume,
   setScreenDark,
+  restartMedia,
+  rePair,
   silenceAlarm,
   endSession,
   reset,
@@ -84,6 +91,9 @@ const batteryLine = computed(() => {
 })
 
 const screenLine = computed(() => (screenDark.value ? 'Child screen dark' : 'Child screen on'))
+const warningActionLabel = computed(() =>
+  health.value.actions.includes('re-pair') ? 'Re-pair' : undefined
+)
 
 function formatBitrate(bitsPerSecond: number): string {
   if (bitsPerSecond >= 1_000_000) return `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps`
@@ -100,6 +110,14 @@ function setAudioEnabled(value: boolean | null): void {
 
 function setScreenDarkValue(value: boolean | null): void {
   if (typeof value === 'boolean') void setScreenDark(value)
+}
+
+function restartAudio(): void {
+  restartMedia({ audio: true, video: false })
+}
+
+function restartVideo(): void {
+  restartMedia({ audio: false, video: true })
 }
 
 function setFps(value: unknown): void {
@@ -226,12 +244,24 @@ onBeforeRouteLeave(async () => {
         :reconnecting="reconnecting"
         :wake-lock-active="wakeLockActive"
         :wake-lock-supported="wakeLockSupported"
+        :video-missing="health.level === 'alert' && health.stream.video === 'stalled'"
+        :audio-missing="health.level === 'alert' && health.stream.audio === 'stalled'"
+        :control-stalled="controlStalled"
+        :starting="health.level === 'starting'"
+      />
+      <ChannelWarning
+        v-if="warningActive"
+        :title="health.title"
+        :detail="health.detail"
+        :action-label="warningActionLabel"
+        @action="rePair"
       />
       <PresentationVideo
         :stream="remoteStream"
         :volume="volume"
         :muted="!audioSettings.enabled"
-        :warning="state === 'degraded'"
+        :warning="health.level === 'warning' || health.level === 'alert'"
+        :video-missing="health.stream.video === 'stalled'"
         test-id="remote-video"
       />
 
@@ -405,7 +435,14 @@ onBeforeRouteLeave(async () => {
       :active="alarmActive"
       :muted="alarmMuted"
       :reconnecting="reconnecting"
+      :title="health.title"
+      :detail="health.detail"
+      :actions="health.actions"
+      :restart-pending="restartPending"
       @silence="silenceAlarm"
+      @restart-video="restartVideo"
+      @restart-audio="restartAudio"
+      @re-pair="rePair"
       @stop="stopMonitoring"
     />
   </div>

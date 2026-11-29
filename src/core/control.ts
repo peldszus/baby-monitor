@@ -49,6 +49,12 @@ export interface SetScreenMessage extends MessageBase {
   dark: boolean
 }
 
+export interface RestartMediaMessage extends MessageBase {
+  type: 'restart-media'
+  audio: boolean
+  video: boolean
+}
+
 export interface EndMessage extends MessageBase {
   type: 'end'
 }
@@ -78,6 +84,7 @@ export type ControlMessage =
   | SetVideoMessage
   | SetAudioMessage
   | SetScreenMessage
+  | RestartMediaMessage
   | EndMessage
   | StatusMessage
 
@@ -142,6 +149,13 @@ export function createSetAudio(settings: AudioSettings): SetAudioMessage {
 
 export function createSetScreen(dark: boolean): SetScreenMessage {
   return { v: 1, id: makeId(), type: 'set-screen', dark }
+}
+
+export function createRestartMedia(request: {
+  audio: boolean
+  video: boolean
+}): RestartMediaMessage {
+  return { v: 1, id: makeId(), type: 'restart-media', ...request }
 }
 
 export function createEnd(): EndMessage {
@@ -233,6 +247,25 @@ export function decodeControlMessage(raw: unknown): DecodeResult {
           gain: value.gain,
           noiseSuppression: value.noiseSuppression,
           autoGainControl: value.autoGainControl,
+        },
+      }
+    }
+    case 'restart-media': {
+      if (
+        typeof value.audio !== 'boolean' ||
+        typeof value.video !== 'boolean' ||
+        (!value.audio && !value.video)
+      ) {
+        return { ok: false, reason: 'invalid-shape' }
+      }
+      return {
+        ok: true,
+        message: {
+          v: 1,
+          id: value.id,
+          type: 'restart-media',
+          audio: value.audio,
+          video: value.video,
         },
       }
     }

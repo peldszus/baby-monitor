@@ -9,6 +9,10 @@ const props = defineProps<{
   reconnecting?: boolean
   wakeLockActive?: boolean
   wakeLockSupported?: boolean
+  videoMissing?: boolean
+  audioMissing?: boolean
+  controlStalled?: boolean
+  starting?: boolean
 }>()
 
 const labels: Record<SessionState, string> = {
@@ -29,19 +33,40 @@ const colors: Record<SessionState, string> = {
   lost: 'error',
 }
 
-const label = computed(() => labels[props.state])
-const color = computed(() => colors[props.state])
+const displayState = computed<SessionState>(() =>
+  props.starting && props.state === 'degraded' ? 'connecting' : props.state
+)
+const label = computed(() => labels[displayState.value])
+const color = computed(() => colors[displayState.value])
+const peerLabel = computed(() =>
+  props.starting && props.peerState !== 'connected' ? 'connecting' : props.peerState
+)
 </script>
 
 <template>
   <div class="status-row">
     <v-chip :color="color" variant="tonal" data-testid="connection-state">{{ label }}</v-chip>
-    <span class="peer-state">WebRTC: {{ peerState }}</span>
+    <v-chip v-if="videoMissing" size="small" color="error" variant="tonal" data-testid="video-lost">
+      No video
+    </v-chip>
+    <v-chip v-if="audioMissing" size="small" color="error" variant="tonal" data-testid="audio-lost">
+      No audio
+    </v-chip>
+    <v-chip
+      v-if="controlStalled && !starting"
+      size="small"
+      color="warning"
+      variant="tonal"
+      data-testid="control-stalled"
+    >
+      Control channel unresponsive
+    </v-chip>
+    <span class="peer-state">WebRTC: {{ peerLabel }}</span>
     <v-chip v-if="rttMs !== null" size="small" variant="text" data-testid="rtt">
       {{ rttMs }} ms
     </v-chip>
     <v-chip
-      v-if="reconnecting"
+      v-if="reconnecting && !starting"
       size="small"
       color="warning"
       variant="tonal"

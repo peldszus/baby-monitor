@@ -10,9 +10,10 @@ resolution, bitrate, microphone gain, noise suppression, automatic gain and volu
 features for long-running use, and parent presentation controls. The child reports the values that
 actually took effect. Both devices exchange an automatic RTT ping every two seconds.
 
-M3 adds a screen Wake Lock, a black fullscreen child display that the parent can switch on, a loud
-parent alarm after six seconds without a heartbeat, and automatic ICE restart attempts while the
-data channel still works. M4 adds 90° rotation, 1–4× digital zoom, drag/pinch panning,
+M3 adds a screen Wake Lock, a black fullscreen child display that either device can switch on,
+a three-channel health model, and automatic ICE restart attempts while the data channel still
+works. A slow control channel is an amber warning; a missing audio or video stream is a red,
+repairable alert. M4 adds 90° rotation, 1–4× digital zoom, drag/pinch panning,
 Picture-in-Picture and a fullscreen video toggle, including a canvas pipeline that keeps the
 transformed view in the PiP window.
 M5 adds an install prompt, offline app-shell caching, CSP and referrer meta tags, recommended
@@ -96,6 +97,24 @@ instead of relying only on `requestAnimationFrame`, which browsers pause for hid
 `requestVideoFrameCallback` fallback. This keeps the transformed PiP window live when you return to
 the home screen.
 
+### Connection health
+
+The parent watches three channels independently. The control channel is `ok`, `delayed` after six
+seconds without a pong, or `closed`. Audio and video are each `flowing`, `stalled` or `off`, using
+the parent's own `inbound-rtp` counters rather than the child's status alone. A 4-second window
+catches a missing picture quickly; audio uses 8 seconds. Startup stays in the `starting` state
+until both wanted streams have actually flowed, capped at 60 seconds, so a slow first frame
+cannot raise a warning. A short grace when you switch a stream back on avoids transition false
+alarms.
+
+A delayed control channel with media still arriving shows an amber banner above the video. It
+never covers the controls and clears itself on the next pong. If a wanted stream stops, the red
+overlay names what is missing and keeps the surviving stream playing. Use **Restart video** or
+**Restart audio** to make the child re-capture that track over the open control channel; you do
+not need to pair again. If both streams are lost while the control channel is also down, the app
+offers **Re-pair** instead. Child device-side track endings are reported in the next status, so a
+camera preempted by another app becomes visible immediately.
+
 No STUN or TURN server is used, so both devices must be on the same local network without client
 isolation.
 
@@ -136,9 +155,10 @@ advisories and prints the rest.
   saves power and keeps the room dark. The parent's switch and the child's local switch stay in
   sync through the child's status messages. Double-tap the child screen, or press and hold it, to
   wake it locally.
-- The parent unlocks a Web Audio warning tone with the first tap. If six seconds pass without a
-  heartbeat response, or WebRTC reports a failure, a fullscreen warning appears and the tone
-  sounds. You can silence the tone while the warning stays visible, or stop monitoring.
+- The parent unlocks a Web Audio warning tone with the first tap. A slow control channel alone
+  shows the amber banner without sound. A missing audio or video stream, or a WebRTC failure,
+  opens the red overlay with the tone and a repair action. You can silence the tone while the
+  overlay stays visible, or stop monitoring. The tone stops automatically when the cause clears.
 - Stopping monitoring on the parent sends an `end` control message before the peer is closed, so
   the child stops its camera and microphone and returns to pairing step 1 without an error. The
   parent also sends `end` on `pagehide`; closing or navigating away is best effort, so the child

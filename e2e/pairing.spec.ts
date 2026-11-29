@@ -561,6 +561,161 @@ test.describe('pairing', () => {
     }
   })
 
+  test('video loss is red and repairable without interrupting audio', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const childContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+    const parentContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+
+    try {
+      const child = await childContext.newPage()
+      const parent = await parentContext.newPage()
+      await pairViaText(child, parent)
+
+      const remoteVideo = parent.getByTestId('remote-video')
+      await expect
+        .poll(() => remoteVideo.evaluate((element) => (element as HTMLVideoElement).videoWidth), {
+          timeout: 45_000,
+        })
+        .toBeGreaterThan(0)
+
+      await child
+        .getByTestId('local-video')
+        .evaluate((element) => (element as HTMLVideoElement).srcObject?.getVideoTracks()[0]?.stop())
+
+      await expect(parent.getByTestId('alarm-overlay')).toBeVisible({ timeout: 20_000 })
+      await expect(parent.getByTestId('alarm-restart-video')).toBeVisible()
+      await expect(parent.getByTestId('video-lost')).toBeVisible()
+      await expect(parent.getByTestId('connection-state')).toHaveText('Connected')
+      await expect(parent.getByTestId('audio-status')).toContainText('Mic on')
+
+      await parent.getByTestId('alarm-restart-video').click()
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0, { timeout: 30_000 })
+      await expect(parent.getByTestId('media-status')).toContainText('Video on')
+      await expect(parent.getByTestId('video-lost')).toHaveCount(0)
+      await expect(parent.getByTestId('error')).toHaveCount(0)
+      await expect(child.getByTestId('error')).toHaveCount(0)
+    } finally {
+      await childContext.close()
+      await parentContext.close()
+    }
+  })
+
+  test('audio loss is red and repairable without interrupting video', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const childContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+    const parentContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+
+    try {
+      const child = await childContext.newPage()
+      const parent = await parentContext.newPage()
+      await pairViaText(child, parent)
+
+      const remoteVideo = parent.getByTestId('remote-video')
+      await expect
+        .poll(() => remoteVideo.evaluate((element) => (element as HTMLVideoElement).videoWidth), {
+          timeout: 45_000,
+        })
+        .toBeGreaterThan(0)
+
+      await child
+        .getByTestId('local-video')
+        .evaluate((element) => (element as HTMLVideoElement).srcObject?.getAudioTracks()[0]?.stop())
+
+      await expect(parent.getByTestId('alarm-overlay')).toBeVisible({ timeout: 20_000 })
+      await expect(parent.getByTestId('alarm-restart-audio')).toBeVisible()
+      await expect(parent.getByTestId('audio-lost')).toBeVisible()
+      await expect(parent.getByTestId('connection-state')).toHaveText('Connected')
+      await expect(parent.getByTestId('media-status')).toContainText('Video on')
+
+      await parent.getByTestId('alarm-restart-audio').click()
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0, { timeout: 30_000 })
+      await expect(parent.getByTestId('audio-status')).toContainText('Mic on')
+      await expect(parent.getByTestId('audio-lost')).toHaveCount(0)
+      await expect(parent.getByTestId('error')).toHaveCount(0)
+      await expect(child.getByTestId('error')).toHaveCount(0)
+    } finally {
+      await childContext.close()
+      await parentContext.close()
+    }
+  })
+
+  test('a delayed pong is an amber warning, not an alarm', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const childContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+    const parentContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+
+    try {
+      const child = await childContext.newPage()
+      const parent = await parentContext.newPage()
+      await pairViaText(child, parent)
+
+      const remoteVideo = parent.getByTestId('remote-video')
+      await expect
+        .poll(() => remoteVideo.evaluate((element) => (element as HTMLVideoElement).videoWidth), {
+          timeout: 45_000,
+        })
+        .toBeGreaterThan(0)
+
+      await child.evaluate(() => {
+        window.setTimeout(() => {
+          const end = performance.now() + 9000
+          while (performance.now() < end) {
+            // Keep the child page's task queue busy so pongs miss the heartbeat window.
+          }
+        }, 0)
+      })
+
+      await expect(parent.getByTestId('channel-warning')).toBeVisible({ timeout: 20_000 })
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+      await expect(parent.getByTestId('media-status')).toContainText('Video on')
+      await expect(parent.getByTestId('audio-status')).toContainText('Mic on')
+
+      await expect(parent.getByTestId('channel-warning')).toHaveCount(0, { timeout: 20_000 })
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+      await expect(parent.getByTestId('connection-state')).toHaveText('Connected')
+    } finally {
+      await childContext.close()
+      await parentContext.close()
+    }
+  })
+
+  test('startup does not warn while inbound media stats are pending', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const childContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+    const parentContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+
+    await parentContext.addInitScript(() => {
+      const original = RTCPeerConnection.prototype.getStats
+      let delayed = false
+      RTCPeerConnection.prototype.getStats = async function (...args) {
+        if (!delayed) {
+          delayed = true
+          await new Promise((resolve) => setTimeout(resolve, 12_000))
+        }
+        return original.apply(this, args)
+      }
+    })
+
+    try {
+      const child = await childContext.newPage()
+      const parent = await parentContext.newPage()
+      await pairViaText(child, parent)
+
+      // The old 8 s startup grace expired before the first inbound sample.
+      await parent.waitForTimeout(9000)
+      await expect(parent.getByTestId('channel-warning')).toHaveCount(0)
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+      await expect(parent.getByTestId('connection-state')).toHaveText('Connected')
+
+      await parent.waitForTimeout(6000)
+      await expect(parent.getByTestId('channel-warning')).toHaveCount(0)
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+    } finally {
+      await childContext.close()
+      await parentContext.close()
+    }
+  })
+
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 360, height: 640 },
