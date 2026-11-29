@@ -103,7 +103,7 @@ The parent watches three channels independently. The control channel is `ok`, `d
 seconds without a pong, or `closed`. Audio and video are each `flowing`, `stalled` or `off`, using
 the parent's own `inbound-rtp` counters rather than the child's status alone. A 4-second window
 catches a missing picture quickly; audio uses 8 seconds. Startup stays in the `starting` state
-until both wanted streams have actually flowed, capped at 30 seconds, so a slow first frame
+until both wanted streams have actually flowed, capped at 60 seconds, so a slow first frame
 cannot raise a warning. A short grace when you switch a stream back on avoids transition false
 alarms.
 

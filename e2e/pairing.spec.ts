@@ -679,6 +679,43 @@ test.describe('pairing', () => {
     }
   })
 
+  test('startup does not warn while inbound media stats are pending', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const childContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+    const parentContext = await browser.newContext({ permissions: ['camera', 'microphone'] })
+
+    await parentContext.addInitScript(() => {
+      const original = RTCPeerConnection.prototype.getStats
+      let delayed = false
+      RTCPeerConnection.prototype.getStats = async function (...args) {
+        if (!delayed) {
+          delayed = true
+          await new Promise((resolve) => setTimeout(resolve, 12_000))
+        }
+        return original.apply(this, args)
+      }
+    })
+
+    try {
+      const child = await childContext.newPage()
+      const parent = await parentContext.newPage()
+      await pairViaText(child, parent)
+
+      // The old 8 s startup grace expired before the first inbound sample.
+      await parent.waitForTimeout(9000)
+      await expect(parent.getByTestId('channel-warning')).toHaveCount(0)
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+      await expect(parent.getByTestId('connection-state')).toHaveText('Connected')
+
+      await parent.waitForTimeout(6000)
+      await expect(parent.getByTestId('channel-warning')).toHaveCount(0)
+      await expect(parent.getByTestId('alarm-overlay')).toHaveCount(0)
+    } finally {
+      await childContext.close()
+      await parentContext.close()
+    }
+  })
+
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 360, height: 640 },

@@ -247,6 +247,7 @@ onBeforeRouteLeave(async () => {
         :video-missing="health.level === 'alert' && health.stream.video === 'stalled'"
         :audio-missing="health.level === 'alert' && health.stream.audio === 'stalled'"
         :control-stalled="controlStalled"
+        :starting="health.level === 'starting'"
       />
       <ChannelWarning
         v-if="warningActive"

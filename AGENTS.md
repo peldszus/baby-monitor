@@ -150,7 +150,7 @@ that directory.
   never opens the modal or sounds the alarm and clears on the next pong. A stalled wanted stream is
   a red `AlarmOverlay` with `Restart video` or `Restart audio`; a total media loss with a broken
   control channel is `lost` and offers only `Re-pair`. Startup stays `starting` until both wanted
-  streams have flowed, capped at 30 s, and a short grace after re-enabling a stream prevents
+  streams have flowed, capped at 60 s, and a short grace after re-enabling a stream prevents
   transition false positives.
 - `ChildMediaController.restartVideo()`/`restartAudio()` stop the old track, capture a fresh one,
   re-apply constraints and the audio graph, and leave the replacement to `replaceTrack`. Device-side

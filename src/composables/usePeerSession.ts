@@ -222,7 +222,7 @@ export function usePeerSession(role: PeerRole) {
     heartbeatTimer = setInterval(() => {
       if (role !== 'parent' || !(state.value === 'connected' || state.value === 'degraded')) return
       if (!heartbeat.isStale()) return
-      if (state.value === 'connected') {
+      if (initialMediaReady && state.value === 'connected') {
         send('degraded')
         scheduleReconnect()
       }
@@ -969,7 +969,7 @@ export function usePeerSession(role: PeerRole) {
           stopReconnect()
           maybeConnected()
         } else if (nextState === 'disconnected') {
-          send('degraded')
+          if (initialMediaReady) send('degraded')
           scheduleReconnect()
           refreshHealth()
         } else if (nextState === 'failed' || nextState === 'closed') {
