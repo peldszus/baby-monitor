@@ -164,6 +164,7 @@ export function usePeerSession(role: PeerRole) {
   let statusInFlight = false
   let flowInFlight = false
   let connectedAt: number | null = null
+  let initialMediaReady = false
   let flowResumeGraceUntil = 0
   let mediaChangeGraceUntil = 0
   let restartStatuses = 0
@@ -269,6 +270,11 @@ export function usePeerSession(role: PeerRole) {
     const flowState = flow.state(now)
     audioFlowing.value = flowState.audioFlowing
     videoFlowing.value = flowState.videoFlowing
+    if (!initialMediaReady) {
+      const audioReady = !audioSettings.value.enabled || flowState.audioFlowing
+      const videoReady = !videoSettings.value.enabled || flowState.videoFlowing
+      if (audioReady && videoReady) initialMediaReady = true
+    }
     const status = mediaStatus.value
     let verdict = evaluateHealth({
       control,
@@ -351,6 +357,7 @@ export function usePeerSession(role: PeerRole) {
     stopHealthLoop()
     stopFlowLoop()
     connectedAt = null
+    initialMediaReady = false
     flowResumeGraceUntil = 0
     mediaChangeGraceUntil = 0
     restartPending.value = false

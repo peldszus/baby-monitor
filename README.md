@@ -102,8 +102,10 @@ the home screen.
 The parent watches three channels independently. The control channel is `ok`, `delayed` after six
 seconds without a pong, or `closed`. Audio and video are each `flowing`, `stalled` or `off`, using
 the parent's own `inbound-rtp` counters rather than the child's status alone. A 4-second window
-catches a missing picture quickly; audio uses 8 seconds. An 8-second startup grace, and a short
-grace when you switch a stream back on, avoid transition false alarms.
+catches a missing picture quickly; audio uses 8 seconds. Startup stays in the `starting` state
+until both wanted streams have actually flowed, capped at 30 seconds, so a slow first frame
+cannot raise a warning. A short grace when you switch a stream back on avoids transition false
+alarms.
 
 A delayed control channel with media still arriving shows an amber banner above the video. It
 never covers the controls and clears itself on the next pong. If a wanted stream stops, the red
