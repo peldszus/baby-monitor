@@ -259,6 +259,21 @@ export function usePeerSession(role: PeerRole) {
 
   function refreshHealth(): void {
     if (role !== 'parent') return
+    // Status messages can arrive before connectionState reaches connected.
+    // Keep the verdict neutral until the session has actually started.
+    if (state.value !== 'lost' && connectedAt === null) {
+      controlStalled.value = false
+      applyHealthVerdict(
+        evaluateHealth({
+          control: 'ok',
+          graceActive: true,
+          sessionLost: false,
+          audio: { wanted: false, confirmed: false, flowing: false },
+          video: { wanted: false, confirmed: false, flowing: false },
+        })
+      )
+      return
+    }
     const now = performance.now()
     const control: ControlHealth =
       state.value === 'lost' || !channel || channel.readyState !== 'open'
